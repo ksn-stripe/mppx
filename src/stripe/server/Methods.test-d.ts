@@ -60,6 +60,17 @@ test('async defaultMethods() produces types compose can use', async () => {
   expectTypeOf(result.status).toEqualTypeOf<200 | 402>()
 })
 
+test('defaultMethods() types one Tempo offer per currency before SPT', () => {
+  const mp = createStripe({ client: {} as any, networkId: 'profile_x', livemode: false })
+  const methods = mp.defaultMethods()
+  expectTypeOf(methods.length).toEqualTypeOf<3>()
+  expectTypeOf(methods[2].name).toEqualTypeOf<'stripe'>()
+
+  const withSession = methods.additional({ tempo: { session: {} } })
+  expectTypeOf(withSession.length).toEqualTypeOf<5>()
+  expectTypeOf(withSession[4].intent).toEqualTypeOf<'session'>()
+})
+
 test('tempo.session() accepts getClient and feePayer without casts', () => {
   const mp = createStripe({ client: {} as any, networkId: 'profile_x', livemode: false })
   const addr = '' as stripe.DepositAddress<'tempo'>

@@ -1,11 +1,16 @@
 import { Challenge, Credential } from 'mppx'
 import { Mppx, stripe } from 'mppx/server'
+import { encodeAbiParameters, encodeEventTopics } from 'viem'
+import { tempoModerato } from 'viem/chains'
+import { Abis } from 'viem/tempo'
 import { describe, expect, test, vi } from 'vp/test'
 
 import { sdkIdentifier } from '../../internal/version.js'
 import * as Method from '../../Method.js'
 import type { AnyServer } from '../../Method.js'
 import * as Store from '../../Store.js'
+import * as Attribution from '../../tempo/Attribution.js'
+import { tokens } from '../../tempo/internal/defaults.js'
 import * as TempoSession from '../../tempo/session/server/Session.js'
 import * as z from '../../zod.js'
 import type { StripeClient } from '../internal/types.js'
@@ -1107,6 +1112,184 @@ describe('Stripe session settlement recording', () => {
       )
     } finally {
       session.mockRestore()
+    }
+  })
+})
+
+describe('stripe.create() Tempo currency offers', () => {
+  const recipient = '0x1111111111111111111111111111111111111111'
+  const secretKey = 'test-secret-key-test-secret-key-32'
+
+  function createOffers(livemode: boolean) {
+    return createStripe({
+      client: createMockStripeClient(),
+      networkId: 'test-profile',
+      depositAddresses: { tempo: recipient },
+      livemode,
+    })
+  }
+
+  const currencies = (methods: readonly AnyServer[], intent: string) =>
+    methods
+      .filter((m) => m.name === 'tempo' && m.intent === intent)
+      .map((m) => m.defaults?.currency)
+
+  test('defaultMethods() offers OUSD first, then USDC.e (pathUSD on testnet)', () => {
+    expect(currencies(createOffers(true).defaultMethods(), 'charge')).toEqual([
+      tokens.ousd,
+      tokens.usdc,
+    ])
+    expect(currencies(createOffers(false).defaultMethods(), 'charge')).toEqual([
+      tokens.ousd,
+      tokens.pathUsd,
+    ])
+  })
+
+  test('.additional({ tempo: { session } }) offers OUSD then USDC.e sessions after SPT', () => {
+    const methods = createOffers(true)
+      .defaultMethods()
+      .additional({ tempo: { session: {} } })
+
+    expect(methods.map((m) => [m.name, m.intent])).toEqual([
+      ['tempo', 'charge'],
+      ['tempo', 'charge'],
+      ['stripe', 'charge'],
+      ['tempo', 'session'],
+      ['tempo', 'session'],
+    ])
+    expect(currencies(methods, 'session')).toEqual([tokens.ousd, tokens.usdc])
+  })
+
+  test('standalone tempo.charge()/session() default to USDC.e, accept a currency', () => {
+    const mp = createOffers(true)
+    expect(mp.tempo.charge({ recipient }).defaults?.currency).toBe(tokens.usdc)
+    expect(mp.tempo.session({ recipient }).defaults?.currency).toBe(tokens.usdc)
+    expect(mp.tempo.charge({ recipient, currency: tokens.ousd }).defaults?.currency).toBe(
+      tokens.ousd,
+    )
+    expect(mp.tempo.session({ recipient, currency: tokens.ousd }).defaults?.currency).toBe(
+      tokens.ousd,
+    )
+  })
+
+  test('hosted fee payer and the 1 cent minimum apply to every Tempo offer', async () => {
+    const methods = createStripe({
+      client: createHostedFeePayerStripeClient(),
+      networkId: 'test-profile',
+      livemode: true,
+      hostedFeePayer: true,
+      depositAddresses: { tempo: recipient },
+    })
+      .defaultMethods()
+      .additional({ tempo: { session: {} } })
+    const offers = methods.filter((m) => m.name === 'tempo')
+    expect(offers).toHaveLength(4)
+
+    for (const offer of offers) {
+      const request = await offer.request!({
+        request: { amount: '10000', currency: offer.defaults?.currency, decimals: 6, recipient },
+      } as never)
+      expect(request.feePayer).toBe(true)
+
+      const canOffer = (amount: string) =>
+        offer.canOffer!({ input: new Request('http://x'), request: { amount } })
+      expect(await canOffer('9999')).toBe(false)
+      expect(await canOffer('10000')).toBe(true)
+    }
+  })
+
+  test('one transaction pays once across sibling offers and is recorded once', async () => {
+    const hash = `0x${'cd'.repeat(32)}` as const
+    const payer = `0x${'22'.repeat(20)}` as const
+    const client = createMockStripeClient()
+    const mppx = Mppx.create({
+      methods: createStripe({
+        client,
+        networkId: 'test-profile',
+        livemode: false,
+        depositAddresses: { tempo: recipient },
+      }).defaultMethods(),
+      realm: 'api.example.com',
+      secretKey,
+    })
+    const route = mppx.tempo.charge({ amount: '1' })
+    const issued = await route(new Request('https://example.com'))
+    if (issued.status !== 402) throw new Error('Expected payment offers')
+    const [ousd, pathUsd] = Challenge.fromResponseList(issued.challenge)
+    expect([ousd!.request.currency, pathUsd!.request.currency]).toEqual([
+      tokens.ousd,
+      tokens.pathUsd,
+    ])
+
+    // One transaction pays both offers: a transfer in each currency, bound to its own challenge.
+    const rpc = {
+      eth_chainId: `0x${tempoModerato.id.toString(16)}`,
+      eth_getTransactionReceipt: {
+        blockHash: hash,
+        blockNumber: '0x10',
+        transactionHash: hash,
+        transactionIndex: '0x0',
+        from: payer,
+        to: tokens.ousd.toLowerCase(),
+        status: '0x1',
+        type: '0x76',
+        gasUsed: '0x1',
+        cumulativeGasUsed: '0x1',
+        effectiveGasPrice: '0x1',
+        contractAddress: null,
+        logsBloom: `0x${'00'.repeat(256)}`,
+        logs: [ousd!, pathUsd!].map((challenge, index) => ({
+          address: challenge.request.currency.toLowerCase(),
+          blockHash: hash,
+          blockNumber: '0x10',
+          transactionHash: hash,
+          transactionIndex: '0x0',
+          logIndex: `0x${index}`,
+          removed: false,
+          topics: encodeEventTopics({
+            abi: Abis.tip20,
+            eventName: 'TransferWithMemo',
+            args: {
+              from: payer,
+              to: recipient,
+              memo: Attribution.encode({ challengeId: challenge.id, serverId: challenge.realm }),
+            },
+          }),
+          data: encodeAbiParameters([{ type: 'uint256' }], [1_000_000n]),
+        })),
+      },
+    } as Record<string, unknown>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        const { id, method } = JSON.parse(init.body)
+        return Response.json({ jsonrpc: '2.0', id, result: rpc[method] })
+      }),
+    )
+    try {
+      const pay = (challenge: Challenge.Challenge) =>
+        route(
+          new Request('https://example.com', {
+            headers: {
+              Authorization: Credential.serialize(
+                Credential.from({ challenge, payload: { hash, type: 'hash' } }),
+              ),
+            },
+          }),
+        )
+
+      const paid = await pay(ousd!)
+      expect(paid.status === 402 ? await paid.challenge.text() : 200).toBe(200)
+      const replayed = await pay(pathUsd!)
+      expect(replayed.status === 402 ? await replayed.challenge.text() : 200).toContain(
+        'Transaction hash has already been used',
+      )
+      expect(client.paymentIntents.create).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ amount: 100 }),
+        expect.objectContaining({ idempotencyKey: hash }),
+      )
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })
