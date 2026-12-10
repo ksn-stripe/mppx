@@ -6,6 +6,7 @@ import { sdkIdentifier } from '../../internal/version.js'
 import * as Method from '../../Method.js'
 import type { AnyServer } from '../../Method.js'
 import * as Store from '../../Store.js'
+import { tokens } from '../../tempo/internal/defaults.js'
 import * as TempoSession from '../../tempo/session/server/Session.js'
 import * as z from '../../zod.js'
 import type { StripeClient } from '../internal/types.js'
@@ -45,6 +46,30 @@ function findMethod(methods: readonly AnyServer[], name: string, intent: string)
 }
 
 const mockResolver = async () => '0xabc'
+
+test.each([
+  { livemode: true, defaultCurrency: tokens.usdc },
+  { livemode: false, defaultCurrency: tokens.pathUsd },
+])(
+  'Stripe Tempo helpers accept a currency and preserve defaults ($livemode)',
+  async ({ livemode, defaultCurrency }) => {
+    const mp = createStripe({
+      client: createMockStripeClient(),
+      networkId: 'test-profile',
+      depositAddresses: { tempo: '0x1111111111111111111111111111111111111111' },
+      livemode,
+    })
+    const recipient = await mp.findOrCreateDepositAddress('tempo')
+    expect(mp.tempo.charge({ recipient }).defaults?.currency).toBe(defaultCurrency)
+    expect(mp.tempo.session({ recipient }).defaults?.currency).toBe(defaultCurrency)
+    expect(mp.tempo.charge({ recipient, currency: tokens.ousd }).defaults?.currency).toBe(
+      tokens.ousd,
+    )
+    expect(mp.tempo.session({ recipient, currency: tokens.ousd }).defaults?.currency).toBe(
+      tokens.ousd,
+    )
+  },
+)
 
 describe('stripe.create() defaultMethods', () => {
   test('requires an explicit atomic replay store', () => {

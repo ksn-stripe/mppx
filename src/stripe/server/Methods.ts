@@ -63,6 +63,14 @@ type BaseConfig = {
   x402: NonNullable<Parameters<typeof evmCharge>[0]['x402']>
 } & Partial<Omit<Parameters<typeof evmCharge>[0], 'currency' | 'recipient' | 'x402'>>
 
+type TempoChargeConfig = {
+  /** Tempo token contract address. Defaults to USDC.e in live mode or pathUSD in test mode. */
+  currency?: string | undefined
+  metadata?: Record<string, string>
+} & Partial<
+  Omit<Parameters<typeof tempoCharge>[0], 'currency' | 'recipient' | 'store' | 'storeKeyPrefix'>
+>
+
 type CustomRailNetwork = Exclude<stripe.Network, 'tempo' | 'base'>
 
 type AdditionalConfig = {
@@ -99,20 +107,12 @@ interface StripeMachinePayments<P extends stripe.Parameters = stripe.Parameters>
   }
   tempo: {
     charge: (
-      params: {
-        recipient: stripe.DepositAddress<'tempo'>
-        metadata?: Record<string, string>
-      } & Partial<
-        Omit<
-          Parameters<typeof tempoCharge>[0],
-          'currency' | 'recipient' | 'store' | 'storeKeyPrefix'
-        >
-      >,
+      params: { recipient: stripe.DepositAddress<'tempo'> } & TempoChargeConfig,
     ) => TempoServer
     session: (
       params: { recipient: stripe.DepositAddress<'tempo'> } & Omit<
         tempoSession.Parameters,
-        'currency' | 'recipient' | 'store'
+        'recipient' | 'store'
       >,
     ) => TempoSessionServer
   }
@@ -253,9 +253,7 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   }
 
   function makeTempoCharge(
-    params: { recipient: `0x${string}`; metadata?: Record<string, string> } & Partial<
-      Omit<Parameters<typeof tempoCharge>[0], 'currency' | 'recipient' | 'store' | 'storeKeyPrefix'>
-    >,
+    params: { recipient: `0x${string}` } & TempoChargeConfig,
   ): Method.AnyServer {
     const supplied = params as Partial<NonNullable<Parameters<typeof tempoCharge>[0]>>
     const suppliedStore = supplied.store
@@ -266,6 +264,7 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
     if (supplied.storeKeyPrefix !== undefined)
       throw new Error('stripe.create() Tempo charges cannot override the shared store namespace.')
     const {
+      currency = tempoCurrency,
       recipient,
       metadata: callMetadata,
       store: _,
@@ -280,7 +279,7 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
       : tempoPaymentHandler
     return withPaymentIntentInput(
       tempoCharge({
-        currency: tempoCurrency,
+        currency,
         recipient,
         ...(!livemode && { testnet: true }),
         ...(hostedTempoFeePayer && { feePayer: hostedTempoFeePayer }),
@@ -293,19 +292,16 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   }
 
   function makeTempoSession(
-    params: { recipient: `0x${string}` } & Omit<
-      tempoSession.Parameters,
-      'currency' | 'recipient' | 'store'
-    >,
+    params: { recipient: `0x${string}` } & Omit<tempoSession.Parameters, 'recipient' | 'store'>,
   ): Method.AnyServer {
     const suppliedStore = (params as Partial<tempoSession.Parameters>).store
     if (suppliedStore !== undefined && suppliedStore !== store)
       throw new Error(
         'stripe.create() Tempo sessions must use the factory-level shared atomic `store`.',
       )
-    const { recipient, canOffer, onSessionSettlement, ...rest } = params
+    const { currency = tempoCurrency, recipient, canOffer, onSessionSettlement, ...rest } = params
     return tempoSession({
-      currency: tempoCurrency,
+      currency,
       recipient,
       ...(!livemode && { chainId: tempoDefaults.chainId.testnet }),
       ...(hostedTempoFeePayer && { feePayer: hostedTempoFeePayer }),
