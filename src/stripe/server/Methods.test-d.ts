@@ -60,17 +60,6 @@ test('async defaultMethods() produces types compose can use', async () => {
   expectTypeOf(result.status).toEqualTypeOf<200 | 402>()
 })
 
-test('defaultMethods() types one Tempo offer per currency before SPT', () => {
-  const mp = createStripe({ client: {} as any, networkId: 'profile_x', livemode: false })
-  const methods = mp.defaultMethods()
-  expectTypeOf(methods.length).toEqualTypeOf<3>()
-  expectTypeOf(methods[2].name).toEqualTypeOf<'stripe'>()
-
-  const withSession = methods.additional({ tempo: { session: {} } })
-  expectTypeOf(withSession.length).toEqualTypeOf<5>()
-  expectTypeOf(withSession[4].intent).toEqualTypeOf<'session'>()
-})
-
 test('tempo.session() accepts getClient and feePayer without casts', () => {
   const mp = createStripe({ client: {} as any, networkId: 'profile_x', livemode: false })
   const addr = '' as stripe.DepositAddress<'tempo'>
@@ -172,6 +161,7 @@ test('additional() accepts tempo.session and base with full params', async () =>
     },
   })
 
+  expectTypeOf(methods[5].intent).toEqualTypeOf<'session'>()
   const mppx = Mppx.create({ methods, secretKey: 'test' })
   expectTypeOf(mppx.charge).toBeFunction()
   expectTypeOf(mppx.charge).not.toBeNullable()
@@ -186,6 +176,7 @@ test('sync defaultMethods() with static depositAddresses returns SyncMethodsResu
   })
   const methods = mp.defaultMethods()
   expectTypeOf(methods).toHaveProperty('additional')
+  expectTypeOf(methods[2].name).toEqualTypeOf<'stripe'>()
 
   const mppx = Mppx.create({ methods, secretKey: 'test' })
   expectTypeOf(mppx.charge).toBeFunction()

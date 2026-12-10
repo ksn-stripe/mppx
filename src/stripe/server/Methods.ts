@@ -230,7 +230,7 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   const tempoCurrency = (
     livemode ? tempoDefaults.tokens.usdc : tempoDefaults.tokens.pathUsd
   ) as `0x${string}`
-  const tempoCurrencies = [tempoDefaults.tokens.ousd, tempoCurrency] as const
+  const tempoCurrencies = [tempoDefaults.tokens.ousd, tempoCurrency]
   const hostedTempoFeePayer = hostedFeePayer && livemode ? HostedFeePayer.create(client) : undefined
   const tempoPaymentHandler = createPaymentSuccessHandler(client, 'tempo', connect, metadata)
   const basePaymentHandler = createPaymentSuccessHandler(client, 'base', connect, metadata)
@@ -254,12 +254,8 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   }
 
   function makeTempoCharge(
-    params: {
-      recipient: `0x${string}`
-      currency?: `0x${string}` | undefined
-      metadata?: Record<string, string>
-    } & Partial<
-      Omit<Parameters<typeof tempoCharge>[0], 'currency' | 'recipient' | 'store' | 'storeKeyPrefix'>
+    params: { recipient: `0x${string}`; metadata?: Record<string, string> } & Partial<
+      Omit<tempoCharge.Parameters, 'recipient' | 'store' | 'storeKeyPrefix'>
     >,
   ): Method.AnyServer {
     const supplied = params as Partial<NonNullable<Parameters<typeof tempoCharge>[0]>>
