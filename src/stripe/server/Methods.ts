@@ -63,14 +63,6 @@ type BaseConfig = {
   x402: NonNullable<Parameters<typeof evmCharge>[0]['x402']>
 } & Partial<Omit<Parameters<typeof evmCharge>[0], 'currency' | 'recipient' | 'x402'>>
 
-type TempoChargeConfig = {
-  /** Tempo token contract address. Defaults to USDC.e in live mode or pathUSD in test mode. */
-  currency?: string | undefined
-  metadata?: Record<string, string>
-} & Partial<
-  Omit<Parameters<typeof tempoCharge>[0], 'currency' | 'recipient' | 'store' | 'storeKeyPrefix'>
->
-
 type CustomRailNetwork = Exclude<stripe.Network, 'tempo' | 'base'>
 
 type AdditionalConfig = {
@@ -107,7 +99,17 @@ interface StripeMachinePayments<P extends stripe.Parameters = stripe.Parameters>
   }
   tempo: {
     charge: (
-      params: { recipient: stripe.DepositAddress<'tempo'> } & TempoChargeConfig,
+      params: {
+        recipient: stripe.DepositAddress<'tempo'>
+        /** Tempo token contract address. Defaults to USDC.e in live mode or pathUSD in test mode. */
+        currency?: string | undefined
+        metadata?: Record<string, string>
+      } & Partial<
+        Omit<
+          Parameters<typeof tempoCharge>[0],
+          'currency' | 'recipient' | 'store' | 'storeKeyPrefix'
+        >
+      >,
     ) => TempoServer
     session: (
       params: { recipient: stripe.DepositAddress<'tempo'> } & Omit<
@@ -253,7 +255,13 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   }
 
   function makeTempoCharge(
-    params: { recipient: `0x${string}` } & TempoChargeConfig,
+    params: {
+      recipient: `0x${string}`
+      currency?: string | undefined
+      metadata?: Record<string, string>
+    } & Partial<
+      Omit<Parameters<typeof tempoCharge>[0], 'currency' | 'recipient' | 'store' | 'storeKeyPrefix'>
+    >,
   ): Method.AnyServer {
     const supplied = params as Partial<NonNullable<Parameters<typeof tempoCharge>[0]>>
     const suppliedStore = supplied.store
