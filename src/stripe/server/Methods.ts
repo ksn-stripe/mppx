@@ -101,8 +101,6 @@ interface StripeMachinePayments<P extends stripe.Parameters = stripe.Parameters>
     charge: (
       params: {
         recipient: stripe.DepositAddress<'tempo'>
-        /** Tempo token contract address. Defaults to USDC.e in live mode or pathUSD in test mode. */
-        currency?: string | undefined
         metadata?: Record<string, string>
       } & Partial<
         Omit<
@@ -114,7 +112,7 @@ interface StripeMachinePayments<P extends stripe.Parameters = stripe.Parameters>
     session: (
       params: { recipient: stripe.DepositAddress<'tempo'> } & Omit<
         tempoSession.Parameters,
-        'recipient' | 'store'
+        'currency' | 'recipient' | 'store'
       >,
     ) => TempoSessionServer
   }
@@ -258,7 +256,7 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   function makeTempoCharge(
     params: {
       recipient: `0x${string}`
-      currency?: string | undefined
+      currency?: `0x${string}` | undefined
       metadata?: Record<string, string>
     } & Partial<
       Omit<Parameters<typeof tempoCharge>[0], 'currency' | 'recipient' | 'store' | 'storeKeyPrefix'>
@@ -273,7 +271,6 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
     if (supplied.storeKeyPrefix !== undefined)
       throw new Error('stripe.create() Tempo charges cannot override the shared store namespace.')
     const {
-      currency = tempoCurrency,
       recipient,
       metadata: callMetadata,
       store: _,
@@ -288,7 +285,7 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
       : tempoPaymentHandler
     return withPaymentIntentInput(
       tempoCharge({
-        currency,
+        currency: tempoCurrency,
         recipient,
         ...(!livemode && { testnet: true }),
         ...(hostedTempoFeePayer && { feePayer: hostedTempoFeePayer }),
@@ -333,11 +330,12 @@ export function stripe<const P extends stripe.Parameters>(parameters: P): Stripe
   }
 
   function makeTempoSession(
-    params: Parameters<typeof tempoSessionParameters>[0] &
-      Pick<tempoSession.Parameters, 'currency'>,
+    params: Parameters<typeof tempoSessionParameters>[0],
   ): Method.AnyServer {
-    const { currency = tempoCurrency, ...rest } = params
-    return tempoSession({ ...tempoSessionParameters(rest), currency }) as Method.AnyServer
+    return tempoSession({
+      currency: tempoCurrency,
+      ...tempoSessionParameters(params),
+    }) as Method.AnyServer
   }
 
   function makeBaseCharge(
